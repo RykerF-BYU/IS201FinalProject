@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bracket Bouncer</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #dff9ffc6; /* light blue like scratch.html */
+            color: #212529; /* dark text for readability */
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .header {
+            text-align: center;
+            margin-top: 20px;
+        }
+
+        .nav-link {
+            display: inline-block;
+            padding: 8px 14px;
+            margin: 0 10px 10px 0;
+            color: #ffffff;
+            background-color: #002e5d; /* secondary */
+            text-decoration: none;
+            font-weight: 700;
+            border-radius: 6px;
+            border: 2px solid transparent;
+            transition: background-color 150ms ease, transform 80ms ease, box-shadow 150ms ease;
+        }
+
+        .nav-link:hover,
+        .nav-link:focus {
+            background-color: #0066cc; /* primary */
+            color: #ffffff;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 10px rgba(0,0,0,0.12);
+            outline: none;
+        }
+
+        .stats-bar {
+            display: flex;
+            justify-content: space-between;
+            width: 800px;
+            margin-bottom: 10px;
+            font-size: 20px;
+            font-weight: bold;
+            color: #002e5d;
+        }
+
+        #game-container {
+            border: 4px solid #e9ecef;
+            border-radius: 8px;
+            overflow: hidden;
+            background-color: #ffffff;
+            box-shadow: 0 8px 16px rgba(0,0,0,0.08);
+            margin-bottom: 20px;
+            position: relative;
+        }
+
+        .controls {
+            margin-bottom: 30px;
+        }
+
+        button {
+            padding: 10px 20px;
+            font-size: 16px;
+            font-weight: bold;
+            background-color: #0066cc; /* primary */
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: background-color 0.2s, transform 0.08s;
+            margin: 0 5px;
+        }
+
+        button:hover {
+            background-color: #004a99;
+            transform: translateY(-2px);
+        }
+
+        #message {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 48px;
+            font-weight: bold;
+            color: #f1c40f;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+            display: none;
+            pointer-events: none;
+            text-align: center;
+            z-index: 10;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="header">
+        <a href="../index.html" class="nav-link">Home</a>
+        <a href="scratch.html" class="nav-link">Adventure's in South Korea</a>
+        <h1>Bracket Bouncer</h1>
+        <p>Click and drag your mouse to draw ramps. Avoid the red block and guide the orange ball into the green target!</p>
+    </div>
+
+    <div class="stats-bar">
+        <div id="level-display">Level: 1</div>
+        <div id="ramps-available">Ramps Available: 3</div>
+    </div>
+
+    <div id="game-container">
+        <div id="message">SWISH!</div>
+    </div>
+
+    <div class="controls">
+        <button onclick="resetBall()">Drop Ball</button>
+        <button onclick="undoRamp()" style="background-color: #ffc107; color: #212529;">Undo Ramp</button>
+        <button onclick="clearRamps()" style="background-color: #f39c12;">Clear Ramps</button>
+    </div>
+
+    <script>
+        // Set up the physics engine
+        const Engine = Matter.Engine,
+              Render = Matter.Render,
+              Runner = Matter.Runner,
+              Bodies = Matter.Bodies,
+              Composite = Matter.Composite,
+              Events = Matter.Events;
+
+        const engine = Engine.create();
+        const width = 800;
+        const height = 600;
+
+        // Set up the renderer
+        const render = Render.create({
+            element: document.getElementById('game-container'),
+            engine: engine,
+            options: {
+                width: width,
+                height: height,
+                wireframes: false,
+                background: 'transparent'
+            }
+        });
+
+        let ball;
+        let hoop;
+        let obstacle;
+        let spawnIndicator;
+        let spawnX = 100;
+        let userRamps = [];
+        let rampsAvailable = 3;
+        let currentLevel = 1;
+        let isTransitioning = false;
+
+        // Static boundary walls. Labeled the floor for despawn detection.
+        const leftWall = Bodies.rectangle(-10, height / 2, 20, height, { isStatic: true });
+        const rightWall = Bodies.rectangle(width + 10, height / 2, 20, height, { isStatic: true });
+        const floor = Bodies.rectangle(width / 2, height + 10, width, 20, { isStatic: true, label: 'floor' });
+        Composite.add(engine.world, [leftWall, rightWall, floor]);
+
+        // Function to dynamically generate the level's entities
+        function randomizeLevel() {
+            // Remove old entities if they exist
+            if (hoop) Composite.remove(engine.world, hoop);
+            if (obstacle) Composite.remove(engine.world, obstacle);
+            if (spawnIndicator) Composite.remove(engine.world, spawnIndicator);
+            
+            // 1. Randomize Ball Spawn X (keep it away from the extreme edges)
+            spawnX = Math.floor(Math.random() * (width - 100)) + 50;
+
+            // 2. Create Transparent Spawn Indicator
+            spawnIndicator = Bodies.circle(spawnX, 50, 20, {
+                isStatic: true,
+                isSensor: true, // Sensor allows ball to drop right through it
+                render: { fillStyle: 'rgba(230, 126, 34, 0.4)' } // Transparent Orange
+            });
+
+            // 3. Randomize Hoop
+            const randomX = Math.floor(Math.random() * (width - 100)) + 50;
+            const minY = Math.floor(height * 1 / 2);
+            const maxY = Math.max(minY + 50, height - 50); 
+            const randomY = Math.floor(Math.random() * (maxY - minY + 1)) + minY;
+            const randomAngle = (Math.random() - 0.5) * 1.6;
+
+            hoop = Bodies.rectangle(randomX, randomY, 90, 15, { 
+                isStatic: true, 
+                isSensor: true, 
+                angle: randomAngle,
+                render: { fillStyle: '#2ecc71' },
+                label: 'hoop'
+            });
+            
+            // 4. Create the Static Obstacle in between the spawn and the hoop
+            const midX = (spawnX + randomX) / 2;
+            const midY = (50 + randomY) / 2;
+            
+            // Add a little randomness to the obstacle position so it isn't always perfectly centered
+            const obsX = midX + (Math.random() * 80 - 40);
+            const obsY = midY + (Math.random() * 60 - 30);
+            const obsAngle = Math.random() * Math.PI;
+
+            obstacle = Bodies.rectangle(obsX, obsY, 130, 25, {
+                isStatic: true,
+                angle: obsAngle,
+                render: { fillStyle: '#e74c3c' }, // Red
+                label: 'obstacle'
+            });
+
+            Composite.add(engine.world, [spawnIndicator, hoop, obstacle]);
+        }
+
+        // Function to drop a new ball
+        function resetBall() {
+            if (isTransitioning) return;
+            
+            if (ball) {
+                Composite.remove(engine.world, ball);
+            }
+            ball = Bodies.circle(spawnX, 50, 20, { 
+                restitution: 0.8, // Bounciness
+                render: { fillStyle: '#e67e22' },
+                label: 'ball'
+            });
+            Composite.add(engine.world, ball);
+        }
+
+        function updateRampsDisplay() {
+            const el = document.getElementById('ramps-available');
+            if (el) el.innerText = `Ramps Available: ${rampsAvailable}`;
+        }
+
+        // Function to clear user-drawn ramps
+        function clearRamps() {
+            userRamps.forEach(ramp => Composite.remove(engine.world, ramp));
+            userRamps = [];
+            rampsAvailable = 3;
+            updateRampsDisplay();
+        }
+
+        // Undo last ramp
+        function undoRamp() {
+            if (userRamps.length > 0) {
+                const ramp = userRamps.pop();
+                Composite.remove(engine.world, ramp);
+                rampsAvailable = Math.min(rampsAvailable + 1, 3);
+                updateRampsDisplay();
+            } else {
+                rampsAvailable = 3;
+                updateRampsDisplay();
+            }
+        }
+
+        // Drawing ramps mechanic
+        let isDrawing = false;
+        let startPoint = null;
+
+        render.canvas.addEventListener('mousedown', (e) => {
+            if (isTransitioning) return;
+            const rect = render.canvas.getBoundingClientRect();
+            startPoint = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+            isDrawing = true;
+        });
+
+        render.canvas.addEventListener('mouseup', (e) => {
+            if (!isDrawing) return;
+            const rect = render.canvas.getBoundingClientRect();
+            const endPoint = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+            
+            const distance = Math.sqrt(Math.pow(endPoint.x - startPoint.x, 2) + Math.pow(endPoint.y - startPoint.y, 2));
+            const centerX = (startPoint.x + endPoint.x) / 2;
+            const centerY = (startPoint.y + endPoint.y) / 2;
+            const angle = Math.atan2(endPoint.y - startPoint.y, endPoint.x - startPoint.x);
+
+            if (distance > 20) {
+                if (rampsAvailable > 0) {
+                    const ramp = Bodies.rectangle(centerX, centerY, distance, 15, {
+                        isStatic: true,
+                        angle: angle,
+                        render: { fillStyle: '#3498db' }
+                    });
+                    Composite.add(engine.world, ramp);
+                    userRamps.push(ramp);
+                    rampsAvailable -= 1;
+                    updateRampsDisplay();
+                } else {
+                    const msgBox = document.getElementById('message');
+                    msgBox.innerText = 'No ramps left';
+                    msgBox.style.display = 'block';
+                    setTimeout(() => { msgBox.style.display = 'none'; msgBox.innerText = 'SWISH!'; }, 800);
+                }
+            }
+            isDrawing = false;
+        });
+
+        // Level Up Sequence
+        function levelUp() {
+            isTransitioning = true;
+            const msgBox = document.getElementById('message');
+            msgBox.innerHTML = `LEVEL ${currentLevel} CLEARED!<br><span style="font-size: 24px;">Moving to next level...</span>`;
+            msgBox.style.display = 'block';
+
+            setTimeout(() => {
+                currentLevel++;
+                document.getElementById('level-display').innerText = `Level: ${currentLevel}`;
+                msgBox.style.display = 'none';
+                clearRamps();
+                randomizeLevel();
+                resetBall();
+                isTransitioning = false;
+            }, 1500);
+        }
+
+        // Collision Detection for Win Condition & Floor Despawn
+        Events.on(engine, 'collisionStart', function(event) {
+            if (isTransitioning) return; 
+            
+            const pairs = event.pairs;
+            for (let i = 0; i < pairs.length; i++) {
+                const bodyA = pairs[i].bodyA;
+                const bodyB = pairs[i].bodyB;
+
+                // Win Condition
+                if ((bodyA.label === 'ball' && bodyB.label === 'hoop') || 
+                    (bodyB.label === 'ball' && bodyA.label === 'hoop')) {
+                    levelUp();
+                    break;
+                }
+
+                // Floor Despawn Condition
+                if ((bodyA.label === 'ball' && bodyB.label === 'floor') || 
+                    (bodyB.label === 'ball' && bodyA.label === 'floor')) {
+                    Composite.remove(engine.world, ball);
+                    ball = null; // Ball disappears until "Drop Ball" is clicked again
+                    break;
+                }
+            }
+        });
+
+        // Initialize the game
+        Render.run(render);
+        Runner.run(Runner.create(), engine);
+        randomizeLevel();
+        resetBall();
+        updateRampsDisplay();
+
+    </script>
+</body>
+</html>
